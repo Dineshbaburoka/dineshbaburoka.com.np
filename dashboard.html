@@ -9,6 +9,10 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   
+  <!-- Leaflet (free map) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+
   <!-- Highcharts -->
   <script src="https://cdn.jsdelivr.net/npm/highcharts@11.4.3/highcharts.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/highcharts@11.4.3/highcharts-3d.js"></script>
@@ -101,6 +105,26 @@
     }
     .modal-report-btn:hover { background: #eaf0ff; border-color: #b7c6f2; }
 
+
+    .map-section { background:white; padding:20px; border-radius:10px; box-shadow:0 4px 10px rgba(0,0,0,0.05); margin-bottom:25px; }
+    .map-section h3 { margin:0 0 10px; color:var(--primary); font-size:16px; text-align:center; }
+    .map-legend { display:flex; flex-wrap:wrap; gap:8px 16px; justify-content:center; font-size:12px; margin-bottom:12px; }
+    .map-legend span i { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:5px; vertical-align:-1px; border:1px solid #0003; }
+    .map-wrap { display:grid; grid-template-columns:1fr 280px; gap:15px; }
+    #gmap, #mapFallback { height:460px; border-radius:8px; border:1px solid #e1e8ed; background:#eef2f5; width:100%; }
+    #mapFallback { display:none; }
+    .map-note { font-size:12px; color:#8a6d00; background:#fff8db; border:1px solid #f1e0a0; border-radius:6px; padding:8px 10px; margin-bottom:10px; display:none; }
+    .map-list { height:460px; overflow-y:auto; border:1px solid #e1e8ed; border-radius:8px; }
+    .map-item { padding:9px 11px; border-bottom:1px solid #eef1f4; font-size:12px; cursor:pointer; }
+    .map-item:hover { background:#f1f4f6; }
+    .map-item b { display:block; color:var(--primary); font-size:13px; }
+    .map-btn { background:var(--primary); color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer; }
+    .loc-link { display:inline-block; margin-top:4px; font-size:11px; color:#1e3799; cursor:pointer; text-decoration:underline; }
+    .stage-note { display:block; margin-top:4px; font-size:11px; color:#555; line-height:1.4; max-width:240px; }
+    .coord-field { width:100%; padding:9px 10px; border:2px solid #ced6e0; border-radius:6px; font-size:14px; margin-top:4px; font-family:inherit; }
+    .coord-msg { font-size:12px; margin-top:8px; min-height:16px; }
+    @media (max-width:768px) { .map-wrap { grid-template-columns:1fr; } .map-list { height:200px; } #gmap,#mapFallback { height:340px; } }
+
     @media (max-width: 768px) {
       body { padding: 10px; }
       h2 { font-size: 18px; }
@@ -148,6 +172,22 @@
   <div class="chart-container">
     <div id="pieChart3D" class="chart-box"></div>
     <div id="barChart3D" class="chart-box"></div>
+  </div>
+
+
+  <div class="map-section">
+    <h3>🛰️ Satellite Map - फाइलहरूको स्थलगत अवस्था</h3>
+    <div class="map-legend">
+      <span><i style="background:#9aa5b1"></i>दर्ता / प्रक्रियामा</span>
+      <span><i style="background:#f1c40f"></i>अस्थायी इजाजत - घर निर्माण सुरु</span>
+      <span><i style="background:#3498db"></i>स्थायी इजाजत - DPC सम्मको कार्य</span>
+      <span><i style="background:#27ae60"></i>निर्माण सम्पन्न</span>
+    </div>
+    <div class="map-note" id="mapNote"></div>
+    <div class="map-wrap">
+      <div><div id="gmap"></div></div>
+      <div class="map-list" id="mapList"></div>
+    </div>
   </div>
 
   <div class="table-section">
@@ -313,6 +353,7 @@
 
       const hasRegistration = r => (r.registrano_date && String(r.registrano_date).trim() !== "") || (r.registrano && String(r.registrano).trim() !== "");
 
+      updateMap(filteredData);
       const total = filteredData.length;
       const registered = filteredData.filter(r => {
         if (r.registrano_date && String(r.registrano_date).trim() !== "") return matchesFY(r.registrano_date);
@@ -400,7 +441,7 @@
             <td>${row.tem_issued_date || '-'}</td>
             <td>${row.per_issued_date || '-'}</td>
             <td>${row.done_issued_date || '-'}</td>
-            <td>${statusBadge}</td>
+            <td>${statusBadge}<span class="stage-note">${stageInfo(row).note}</span><a class="loc-link" onclick="openCoord(${row.id})">📍 ${rowCoord(row) ? 'Location (सच्याउने)' : 'Location राख्ने'}</a></td>
             <td style="font-size:12px;">${row.entered_by_name || '-'}<br><span style="color:#888;">${row.entered_by_email || ''}</span></td>
           </tr>
         `;
@@ -472,14 +513,171 @@
       }
     });
 
+
+    // ================= MAP + COORDINATE SYSTEM (Leaflet + Esri Satellite, free / no API key) =================
+    const NEP_MONTHS = ['बैशाख','जेठ','असार','साउन','भदौ','असोज','कार्तिक','मंसिर','पुष','माघ','फागुन','चैत'];
+    const hasVal = v => v !== null && v !== undefined && String(v).trim() !== '';
+    const toNep = s => String(s).replace(/[0-9]/g, d => '०१२३४५६७८९'[d]);
+
+    // मिति → "२०८२ साल, भदौ महिना, १५ गते"
+    function formatYMD(raw) {
+      const p = convertNepToEngDigits(String(raw).trim()).split(/[-/]/).map(x => parseInt(x, 10));
+      if (p.length < 3 || p.some(isNaN) || p[1] < 1 || p[1] > 12) return toNep(raw);
+      return `${toNep(p[0])} साल, ${NEP_MONTHS[p[1]-1]} महिना, ${toNep(p[2])} गते`;
+    }
+
+    function stageInfo(r) {
+      if (hasVal(r.done_issued_date)) return { key:'done', color:'#27ae60', label:'निर्माण सम्पन्न',
+        note:`✅ निर्माण सम्पन्न भएको मिति: ${formatYMD(r.done_issued_date)}` };
+      if (hasVal(r.per_issued_date)) return { key:'perm', color:'#3498db', label:'स्थायी इजाजत',
+        note:'🏗️ स्थायी इजाजत दिइएको - DPC level सम्मको कार्य भएको; DPC भन्दा माथिको कार्य सकिएको छैन' };
+      if (hasVal(r.tem_issued_date)) return { key:'temp', color:'#f1c40f', label:'अस्थायी इजाजत',
+        note:'🚧 अस्थायी इजाजत दिइएको - यस स्थानमा घर निर्माण सुरु भएको' };
+      if (hasVal(r.registrano)) return { key:'reg', color:'#9aa5b1', label:'दर्ता भएको', note:'📁 फाइल दर्ता भएको - इजाजत जारी भएको छैन' };
+      return { key:'pend', color:'#9aa5b1', label:'दर्ता हुन बाँकी', note:'📁 दर्ता हुन बाँकी' };
+    }
+
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const validCoord = (la, ln) => isFinite(la) && isFinite(ln) && la >= 26.3 && la <= 30.5 && ln >= 80 && ln <= 88.3;
+    const rowCoord = r => { const la = parseFloat(r.latitude), ln = parseFloat(r.longitude); return validCoord(la, ln) ? { lat: la, lng: ln } : null; };
+
+    // satellite + नाम/सडक label layers (Esri - key चाहिँदैन)
+    function makeLayers() {
+      const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Tiles © Esri' });
+      const labels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19 });
+      const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
+      return { sat, labels, street };
+    }
+
+    let gmap = null, markerLayer = null, mapRows = [], markerById = {};
+    function initMap() {
+      const el = document.getElementById('gmap');
+      if (gmap || !el || typeof L === 'undefined') return;
+      const ly = makeLayers();
+      gmap = L.map(el, { center: [28.39, 84.12], zoom: 7, layers: [ly.sat, ly.labels] });
+      L.control.layers({ '🛰️ Satellite': ly.sat, '🗺️ Street': ly.street }, { 'नाम / सडक Labels': ly.labels }).addTo(gmap);
+      markerLayer = L.layerGroup().addTo(gmap);
+      drawMarkers();
+    }
+
+    function popupHtml(r) {
+      const st = stageInfo(r), c = rowCoord(r);
+      return `<div style="max-width:250px;font-family:'Segoe UI',sans-serif;font-size:13px">
+        <b style="color:#0c2461;font-size:14px">${esc(r.owner || 'नाम नखुलेको')}</b><br>
+        दर्ता नं.: ${esc(r.registrano || '-')}<br>
+        <span style="display:inline-block;margin:6px 0;padding:2px 9px;border-radius:12px;background:${st.color};color:${st.key==='temp'?'#333':'#fff'};font-size:11px;font-weight:700">${st.label}</span><br>
+        ${st.note}<br>
+        <small style="color:#777">📍 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}</small></div>`;
+    }
+
+    function drawMarkers() {
+      if (!gmap) return;
+      markerLayer.clearLayers(); markerById = {};
+      const pts = [];
+      mapRows.forEach(r => {
+        const st = stageInfo(r), c = rowCoord(r);
+        const m = L.circleMarker([c.lat, c.lng], { radius: 9, color: '#fff', weight: 2, fillColor: st.color, fillOpacity: 1 })
+          .bindPopup(popupHtml(r)).bindTooltip(r.owner || '').addTo(markerLayer);
+        markerById[r.id] = m; pts.push([c.lat, c.lng]);
+      });
+      if (pts.length === 1) gmap.setView(pts[0], 18);
+      else if (pts.length > 1) gmap.fitBounds(pts, { padding: [30, 30] });
+    }
+
+    function focusRow(id) {
+      const m = markerById[id]; if (!m || !gmap) return;
+      gmap.setView(m.getLatLng(), 19); m.openPopup();
+      document.getElementById('gmap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function updateMap(rows) {
+      mapRows = rows.filter(r => rowCoord(r));
+      const list = document.getElementById('mapList');
+      if (!list) return;
+      list.innerHTML = mapRows.length ? mapRows.map(r => {
+        const st = stageInfo(r);
+        return `<div class="map-item" onclick="focusRow(${r.id})"><b>${esc(r.owner || 'नाम नखुलेको')}</b>
+          <span style="color:${st.color === '#f1c40f' ? '#b58900' : st.color}">● ${st.label}</span><br><span style="color:#666">${st.note}</span></div>`;
+      }).join('') : '<div style="padding:14px;font-size:12px;color:#888;text-align:center">कुनै फाइलमा coordinate प्रविष्टि भएको छैन।<br>तालिकामा "📍 Location" थिचेर राख्नुहोस्।</div>';
+      initMap(); drawMarkers();
+    }
+
+    // ---------- coordinate entry ----------
+    let coordRowId = null, coordMap = null, coordMarker = null;
+    function openCoord(id) {
+      const r = globalDashboardData.find(x => x.id === id); if (!r) return;
+      coordRowId = id;
+      document.getElementById('coordTitle').innerText = `📍 ${r.owner || ''} - Coordinate`;
+      document.getElementById('coordLat').value = r.latitude ?? '';
+      document.getElementById('coordLng').value = r.longitude ?? '';
+      document.getElementById('coordPaste').value = '';
+      document.getElementById('coordMsg').innerText = '';
+      document.getElementById('coordModal').classList.add('open');
+      if (!coordMap) {
+        const ly = makeLayers();
+        coordMap = L.map('coordMap', { center: [28.39, 84.12], zoom: 7, layers: [ly.sat, ly.labels] });
+        coordMap.on('click', e => {
+          document.getElementById('coordLat').value = e.latlng.lat.toFixed(6);
+          document.getElementById('coordLng').value = e.latlng.lng.toFixed(6);
+          previewCoord(false);
+        });
+      }
+      setTimeout(() => { coordMap.invalidateSize(); previewCoord(true); }, 50);
+    }
+    function closeCoord() { document.getElementById('coordModal').classList.remove('open'); }
+    function parsePaste() {
+      const m = convertNepToEngDigits(document.getElementById('coordPaste').value).match(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/);
+      if (m) { document.getElementById('coordLat').value = m[1]; document.getElementById('coordLng').value = m[2]; previewCoord(true); }
+    }
+    function readCoord() {
+      return [parseFloat(convertNepToEngDigits(document.getElementById('coordLat').value)), parseFloat(convertNepToEngDigits(document.getElementById('coordLng').value))];
+    }
+    function previewCoord(recenter) {
+      if (!coordMap) return;
+      const [la, ln] = readCoord();
+      if (coordMarker) { coordMap.removeLayer(coordMarker); coordMarker = null; }
+      if (validCoord(la, ln)) {
+        coordMarker = L.circleMarker([la, ln], { radius: 10, color: '#fff', weight: 2, fillColor: '#e74c3c', fillOpacity: 1 }).addTo(coordMap);
+        if (recenter !== false) coordMap.setView([la, ln], 18);
+      }
+    }
+    async function saveCoord() {
+      const [la, ln] = readCoord(), msg = document.getElementById('coordMsg');
+      if (!validCoord(la, ln)) { msg.style.color = 'red'; msg.innerText = 'Coordinate मिलेन (नेपालभित्रको lat/lng हुनुपर्छ)।'; return; }
+      msg.style.color = '#555'; msg.innerText = 'सुरक्षित गर्दै...';
+      const { error } = await _supabase.from('g_map_branch1').update({ latitude: la, longitude: ln }).eq('id', coordRowId);
+      if (error) { msg.style.color = 'red'; msg.innerText = 'त्रुटि: ' + error.message + ' (table मा latitude/longitude column र update permission जाँच्नुहोस्)'; return; }
+      const r = globalDashboardData.find(x => x.id === coordRowId); r.latitude = la; r.longitude = ln;
+      closeCoord(); applySearchFilter();
+    }
+
     window.onload = loadDashboard;
-  </script>  <div class="modal-overlay" id="reportPickerModal">
+  </script>
+  <div class="modal-overlay" id="reportPickerModal">
     <div class="modal-box">
       <div class="modal-header">
         <h3 id="reportPickerTitle">📄 विवरण छनौट गर्नुस्</h3>
         <button class="modal-close" onclick="closeReportPicker()">✕</button>
       </div>
       <div class="modal-body" id="reportPickerBody"></div>
+    </div>
+  </div>
+
+
+  <div class="modal-overlay" id="coordModal">
+    <div class="modal-box" style="max-width:520px">
+      <div class="modal-header"><h3 id="coordTitle">📍 Coordinate प्रविष्टि</h3><button class="modal-close" onclick="closeCoord()">✕</button></div>
+      <div style="padding:18px 20px">
+        <label style="font-size:12px;font-weight:700">Google Map बाट copy गरेको (lat, lng) पेस्ट गर्नुहोस् वा तलको नक्सामा क्लिक गर्नुहोस्</label>
+        <input class="coord-field" id="coordPaste" placeholder="उदा: 28.1234, 83.1234" oninput="parsePaste()">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+          <div><label style="font-size:12px;font-weight:700">Latitude</label><input class="coord-field" id="coordLat" inputmode="decimal" oninput="previewCoord(true)"></div>
+          <div><label style="font-size:12px;font-weight:700">Longitude</label><input class="coord-field" id="coordLng" inputmode="decimal" oninput="previewCoord(true)"></div>
+        </div>
+        <div id="coordMap" style="width:100%;height:260px;border:1px solid #e1e8ed;border-radius:8px;margin-top:12px"></div><div style="font-size:11px;color:#777;margin-top:4px">💡 नक्सामा क्लिक गरेर पनि स्थान छान्न सकिन्छ।</div>
+        <div class="coord-msg" id="coordMsg"></div>
+        <button class="btn-excel" style="margin-top:8px" onclick="saveCoord()">💾 सुरक्षित गर्नुहोस्</button>
+      </div>
     </div>
   </div>
 
