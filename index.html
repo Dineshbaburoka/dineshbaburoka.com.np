@@ -1065,6 +1065,7 @@ body.dark .conv-tab.active { background: var(--brass); color: var(--ink); border
       <a href="#contact">सम्पर्क</a>
       <a href="gyankunja.html"><i class="fa-solid fa-book"></i> ज्ञानकुञ्ज</a>
       <a href="cv.html" download>CV</a>
+      <a href="YQArch.rar" download="YQArch.rar" id="cadPluginTab"><i class="fa-solid fa-download"></i> CAD Plugin File</a>
     </nav>
 
     <div class="menu-btn" id="menuBtn" role="button" aria-label="Toggle Navigation Menu">
@@ -2130,6 +2131,12 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',(
     },()=>{out.textContent='स्थान अनुमति दिइएन। ब्राउजरमा अनुमति खोलेर फेरि प्रयास गर्नुहोस्।';},{timeout:10000});
   });
 })();
+
+/* CAD plugin download tab: toast on click */
+window.addEventListener('load',function(){
+  const t=document.getElementById('cadPluginTab');
+  if(t) t.addEventListener('click',function(){ if(typeof toast==='function') toast('CAD Plugin File डाउनलोड हुँदैछ…'); });
+});
 </script>
 
 </body>
