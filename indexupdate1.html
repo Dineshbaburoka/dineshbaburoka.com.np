@@ -152,8 +152,10 @@ const fail=t=>e=>{console.error(e);say(t+' ('+String(e.message).slice(0,120)+')'
 const hex=t=>[...new TextEncoder().encode(t)].map(b=>b.toString(16).padStart(2,'0')).join('');
 const unhex=h=>new TextDecoder().decode(new Uint8Array((h.match(/../g)||[]).map(x=>parseInt(x,16))));
 const label=k=>unhex(k.slice(k.indexOf('_')+1,k.lastIndexOf('.')));
-let MM=[];
-async function refresh(){const f=await(await api('/storage/v1/object/list/kmz',{method:'POST',headers:J,body:JSON.stringify({prefix:'',limit:200,sortBy:{column:'name',order:'desc'}})})).json();const st=await(await api('/rest/v1/kmz_files?select=*')).json(),wait=new Set(st.filter(x=>x.status=='pending').map(x=>x.path));$('fl').length=1;f.forEach(o=>$('fl').add(new Option(label(o.name)+(wait.has(o.name)?' (पर्खाइमा)':''),o.name)));
+let MM=[],KD={};
+const askDesc=()=>{let t;do{t=prompt('बिबरण लेख्नुहोस् (यो के को नक्सा/नाप हो?):');if(t===null)return null;t=t.trim().slice(0,1000)}while(!t);return t};
+const readDesc=(d,q)=>confirm('📄 बिबरण:\n'+(d||'(बिबरण लेखिएको छैन)')+'\n\n'+q);
+async function refresh(){const f=await(await api('/storage/v1/object/list/kmz',{method:'POST',headers:J,body:JSON.stringify({prefix:'',limit:200,sortBy:{column:'name',order:'desc'}})})).json();const st=await(await api('/rest/v1/kmz_files?select=*')).json(),wait=new Set(st.filter(x=>x.status=='pending').map(x=>x.path));KD=Object.fromEntries(st.map(x=>[x.path,x.description]));$('fl').length=1;f.forEach(o=>$('fl').add(new Option(label(o.name)+(wait.has(o.name)?' (पर्खाइमा)':''),o.name)));
 MM=await(await api('/rest/v1/measurements?select=*&order=created_at.desc&limit=200')).json();$('ml').length=1;MM.forEach((m,i)=>$('ml').add(new Option(m.name+(m.status=='pending'?' (पर्खाइमा)':''),i)))}
 let user=null;const msg=t=>$('msg').textContent=t;
 const post=(p,b)=>api(p,{method:'POST',headers:J,body:JSON.stringify(b)});
@@ -185,9 +187,11 @@ const by=id=>{const u=us.find(u=>u.id==id);return u?u.name||u.email:'—'};
 const run=f=>async()=>{try{await f();await admin();await refresh()}catch(e){alert(e.message)}};
 const ok=q=>run(()=>api(q,{method:'PATCH',headers:J,body:JSON.stringify({status:'approved'})}));
 const no=f=>async()=>{if(confirm('Reject गर्दा यो मेटिन्छ। गर्ने?'))await run(f)()};
-const see=f=>async()=>{$('adm').hidden=true;await f()};
-fs.forEach(x=>{const q='/rest/v1/kmz_files?path=eq.'+x.path;row('ap',`📂 ${label(x.path)} · ${by(x.created_by)}`,[['👁 नक्सामा हेर्ने',see(()=>openKey(x.path))],['✔ Approve',ok(q)],['✖ Reject',no(async()=>{await api('/storage/v1/object/kmz/'+x.path,{method:'DELETE'});await api(q,{method:'DELETE'})})]])});
-ms.forEach(m=>{const q='/rest/v1/measurements?id=eq.'+m.id;row('ap',`📐 ${m.name} · ${by(m.created_by)}`,[['👁 नक्सामा हेर्ने',see(()=>showM(m))],['✔ Approve',ok(q)],['✖ Reject',no(()=>api(q,{method:'DELETE'}))]])});
+const see=(d,f)=>async()=>{if(!readDesc(d,'नक्सामा हेर्ने?'))return;$('adm').hidden=true;await f()};
+const yes=(d,q)=>async()=>{if(readDesc(d,'बिबरण बुझेर Approve गर्ने?'))await ok(q)()};
+const note=d=>$('ap').lastElementChild.querySelector('.info').append(el('div','sub','📄 '+(d||'बिबरण छैन')));
+fs.forEach(x=>{const q='/rest/v1/kmz_files?path=eq.'+x.path;row('ap',`📂 ${label(x.path)} · ${by(x.created_by)}`,[['👁 नक्सामा हेर्ने',see(x.description,()=>openKey(x.path))],['✔ Approve',yes(x.description,q)],['✖ Reject',no(async()=>{await api('/storage/v1/object/kmz/'+x.path,{method:'DELETE'});await api(q,{method:'DELETE'})})]]);note(x.description)});
+ms.forEach(m=>{const q='/rest/v1/measurements?id=eq.'+m.id;row('ap',`📐 ${m.name} · ${by(m.created_by)}`,[['👁 नक्सामा हेर्ने',see(m.description,()=>showM(m))],['✔ Approve',yes(m.description,q)],['✖ Reject',no(()=>api(q,{method:'DELETE'}))]]);note(m.description)});
 if(!$('ap').textContent)row('ap','अनुमोदन बाँकी नक्सा छैन');
 const review=(u,ok)=>async()=>{try{await post('/rest/v1/rpc/review_user',{p_id:u.id,p_ok:ok});await admin()}catch(e){alert(e.message)}};
 const approveAs=(u,r)=>async()=>{if(r=='admin'&&!confirm(u.email+' लाई admin अधिकार दिने?'))return;try{await post('/rest/v1/rpc/review_user',{p_id:u.id,p_ok:true});await api('/rest/v1/profiles?id=eq.'+u.id,{method:'PATCH',headers:J,body:JSON.stringify({role:r})});await admin()}catch(e){alert(e.message)}};
@@ -201,17 +205,40 @@ lg.forEach(l=>row('lg',`${new Date(l.created_at).toLocaleString()} · ${l.email}
 $('ad').onclick=()=>{$('adm').hidden=false;admin().catch(e=>row('lg','ल्याउन सकिएन: '+e.message))};$('ax').onclick=()=>$('adm').hidden=true;
 $('sr').addEventListener('click',()=>log('कित्ता खोज',`${$('v').value} वडा ${$('w').value||'सबै'} कित्ता ${$('pn').value}`));
 $('up').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!await openFile(f))return;if(!tok)return say('नक्सा देखाइयो, तर login नभएकाले cloud मा save भएन');
+const desc=askDesc();if(desc===null)return say('बिबरण नलेखेकाले cloud मा upload भएन');
 const key=Date.now()+'_'+hex(f.name.replace(/\.(kmz|kml)$/i,'').slice(0,40))+f.name.slice(-4).toLowerCase();
-try{await api('/storage/v1/object/kmz/'+key,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});await refresh();say(user.role=='admin'?'फाइल save भयो':'फाइल admin को approve का लागि पठाइयो')}catch(err){fail('Supabase मा save भएन')(err)}};
+try{await api('/storage/v1/object/kmz/'+key,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});await post('/rest/v1/rpc/set_kmz_description',{p_path:key,p_desc:desc});await refresh();say(user.role=='admin'?'फाइल save भयो':'फाइल admin को approve का लागि पठाइयो')}catch(err){fail('Supabase मा save भएन')(err)}};
 async function openKey(k){try{say('ल्याउँदै…');const b=await(await api('/storage/v1/object/authenticated/kmz/'+k)).blob();await openFile(new File([b],label(k)+k.slice(k.lastIndexOf('.'))))}catch(e){fail('फाइल ल्याउन सकिएन')(e)}}
-$('fl').onchange=()=>{if($('fl').value)openKey($('fl').value)};
-$('sv').onclick=async()=>{if(!tok)return say('पहिले ☁ Cloud बाट login गर्नुहोस्');if(mp.length<2)return say('कम्तीमा २ बिन्दु राख्नुहोस्');const name=prompt('यो नापको नाम:');if(!name)return;
+$('fl').onchange=()=>{const k=$('fl').value;if(!k)return;if(readDesc(KD[k],'नक्सामा हेर्ने?'))openKey(k);else $('fl').value=''};
+$('sv').onclick=async()=>{if(!tok)return say('पहिले ☁ Cloud बाट login गर्नुहोस्');if(mp.length<2)return say('कम्तीमा २ बिन्दु राख्नुहोस्');const name=prompt('यो नापको नाम:');if(!name)return;const description=askDesc();if(description===null)return;
 const a=mp.map(o=>o.ll),c=done?[...a,a[0]]:a,dist=c.slice(1).reduce((t,p,i)=>t+map.distance(c[i],p),0);
-try{await api('/rest/v1/measurements',{method:'POST',headers:J,body:JSON.stringify({name,points:state(),distance_m:+dist.toFixed(2),area_sqm:done?+ar(a.map(q=>[q.lat,q.lng])).toFixed(2):null})});await refresh();say(user.role=='admin'?'नाप save भयो':'नाप admin को approve का लागि पठाइयो')}catch(e){fail('नाप save भएन')(e)}};
+try{await api('/rest/v1/measurements',{method:'POST',headers:J,body:JSON.stringify({name,description,points:state(),distance_m:+dist.toFixed(2),area_sqm:done?+ar(a.map(q=>[q.lat,q.lng])).toFixed(2):null})});await refresh();say(user.role=='admin'?'नाप save भयो':'नाप admin को approve का लागि पठाइयो')}catch(e){fail('नाप save भएन')(e)}};
 function showM(m){if(mode!='meas')$('ms').click();keep();mp=m.points.p.map(o=>({ll:L.latLng(o.ll),t:o.t}));done=m.points.d;render();map.fitBounds(L.latLngBounds(mp.map(o=>o.ll)),{maxZoom:20})}
-$('ml').onchange=()=>{const m=MM[$('ml').value];if(m)showM(m)};
+$('ml').onchange=()=>{const m=MM[$('ml').value];if(!m)return;if(readDesc(m.description,'नक्सामा हेर्ने?'))showM(m);else $('ml').value=''};
 paint();labels();shapes();
 $('menu').onclick=()=>{document.body.classList.toggle('open');map.invalidateSize()};
 window.addEventListener('resize',()=>map.invalidateSize());
 
-</script></body></html>
+</script><style>
+#side{position:fixed;top:0;bottom:0;left:0;width:min(320px,85vw);z-index:2000;background:#1d3b60;overflow-y:auto;transform:translateX(-100%);visibility:hidden;transition:transform .25s,visibility .25s;padding-bottom:env(safe-area-inset-bottom)}
+#side.show{transform:none;visibility:visible;box-shadow:2px 0 12px #0006}
+#sideX{display:block;margin:6px 6px 6px auto}
+#sideO{position:absolute;left:10px;top:84px;z-index:1000;background:#17365d;color:#fff;font-size:20px;min-width:42px;min-height:42px}
+#side #bar2>select,#side #bar2>input:not([type=file]){max-width:100%}
+@media(prefers-reduced-motion:reduce){#side{transition:none}}
+</style>
+<script>
+(()=>{
+const q=id=>document.getElementById(id),side=document.createElement('aside'),x=document.createElement('button'),o=document.createElement('button');
+side.id='side';x.id='sideX';o.id='sideO';x.type=o.type='button';x.textContent='✕ लुकाउने';o.textContent='☰';o.setAttribute('aria-label','औजार देखाउने');
+side.append(x,q('bar2'),q('bar'),q('cl'));document.body.append(side);q('map').append(o);
+L.DomEvent.disableClickPropagation(o);
+const set=v=>{side.classList.toggle('show',v);o.setAttribute('aria-expanded',v)};
+o.onclick=()=>set(true);x.onclick=()=>set(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')set(false)});
+['sr','go','loc','ms','draw'].forEach(i=>q(i).addEventListener('click',()=>set(false)));
+['fl','ml','up'].forEach(i=>q(i).addEventListener('change',()=>set(false)));
+setTimeout(()=>map.invalidateSize(),0);
+})();
+</script>
+</body></html>
